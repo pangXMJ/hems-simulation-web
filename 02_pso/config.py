@@ -30,7 +30,7 @@ TARIFF_CSV_PATH = DATA_DIR / "electricity_tariffs_2tage_and_3tage_UTF-8.csv"
 CSV_ENCODING = "utf-8-sig"  # 可讀取 UTF-8 與含 BOM 的 UTF-8 CSV
 INPUT_POWER_W_TO_KW = 0.001  # 原始負載與 PV CSV 的 W 轉成 PSO 使用的 kW
 
-TARIFF_TYPES = ("two_stage", "three_stage")
+TARIFF_TYPES = ("two_stage", "three_stage", "non_tou")
 TARIFF_SEASON = "summer"
 TARIFF_DAY_TYPE = "weekday"
 

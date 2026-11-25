@@ -1,6 +1,7 @@
-"""兩段式與三段式各執行一次 PSO，並輸出兩份電池使用 CSV。"""
+"""配對負載與 PV 資料，為各情境產生三種電價的 PSO 排程。"""
 
 import argparse
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -11,13 +12,12 @@ from config import (
     CSV_ENCODING,
     INITIAL_SOC,
     INPUT_POWER_W_TO_KW,
-    LOAD_CSV_PATH,
+    DATA_DIR,
+    RESULT_DIR,
     LOAD_METADATA_COLUMNS,
     NUM_INTERVALS,
     OUTAGE_END_TIME,
     OUTAGE_START_TIME,
-    OUTPUT_CSV_PATHS,
-    PV_CSV_PATH,
     TARIFF_CSV_PATH,
     TARIFF_DAY_TYPE,
     TARIFF_SEASON,
@@ -30,6 +30,8 @@ from pso import (
     limit_bess_power_by_power_balance,
     limit_bess_power_by_soc,
     run_pso,
+    limit_request_for_terminal_soc,
+    terminal_energy_ceilings,
     terminal_soc_request_kw,
 )
 
@@ -107,8 +109,8 @@ def _to_numeric_columns(df, columns, data_name):
     return numeric
 
 
-def read_load_data(load_csv_path):
-    """讀取 W 單位設備負載，轉成 kW 後加總各類負載。"""
+def read_load_data(load_csv_path, power_to_kw=INPUT_POWER_W_TO_KW):
+    """按照來源單位轉成 kW 後加總各類負載。"""
     load_df = _validate_and_sort_time(  # 檢查完成的負載資料表
         _read_csv(load_csv_path, "負載 CSV"),
         "負載 CSV",
@@ -135,7 +137,7 @@ def read_load_data(load_csv_path):
     )
     if (load_df[appliance_columns] < 0).any().any():
         raise ValueError("負載功率不可為負數")
-    load_df[appliance_columns] *= INPUT_POWER_W_TO_KW  # W 轉成 kW
+    load_df[appliance_columns] *= power_to_kw
 
     result = pd.DataFrame({"Time": load_df["Time"]})  # 整理後的負載資料表
     result["load_kw"] = load_df[appliance_columns].sum(axis=1)  # 總負載功率
@@ -148,8 +150,8 @@ def read_load_data(load_csv_path):
     return result
 
 
-def read_pv_data(pv_csv_path):
-    """讀取原始 W 單位的 pv_kw 欄位，轉成 PSO 使用的 kW。"""
+def read_pv_data(pv_csv_path, power_to_kw=INPUT_POWER_W_TO_KW):
+    """按照來源單位將 PV 功率轉成 kW。"""
     pv_df = _validate_and_sort_time(  # 檢查完成的太陽能資料表
         _read_csv(
             pv_csv_path,
@@ -168,7 +170,7 @@ def read_pv_data(pv_csv_path):
     )
     if (pv_df["pv_kw"] < 0).any():
         raise ValueError("pv_kw 不可為負數")
-    pv_df["pv_kw"] *= INPUT_POWER_W_TO_KW  # CSV 原始值為 W，讀取後轉成 kW
+    pv_df["pv_kw"] *= power_to_kw
     return pv_df[["Time", "pv_kw"]]
 
 
@@ -229,9 +231,9 @@ def build_price_curve(
     return pd.Series(prices, name="price_per_kwh")
 
 
-def read_input_data(load_csv_path, pv_csv_path):
-    load_data = read_load_data(load_csv_path)  # 負載資料
-    pv_data = read_pv_data(pv_csv_path)  # 太陽能資料
+def read_input_data(load_csv_path, pv_csv_path, power_to_kw=INPUT_POWER_W_TO_KW):
+    load_data = read_load_data(load_csv_path, power_to_kw)
+    pv_data = read_pv_data(pv_csv_path, power_to_kw)
 
     data = load_data.merge(  # 依時間合併後的輸入資料
         pv_data,
@@ -248,6 +250,11 @@ def simulate_best_schedule(input_data, requested_schedule_kw):
     """依最佳排程逐點套用硬限制，產生最終 CSV 所需資料。"""
     current_energy_kwh = INITIAL_SOC * BESS_CAPACITY_KWH  # 目前電池能量（kWh）
     records = []  # 每個時段的電池模擬紀錄
+    energy_ceilings = terminal_energy_ceilings(
+        input_data["load_kw"].to_numpy(),
+        input_data["critical_load_kw"].to_numpy(),
+        input_data["pv_kw"].to_numpy(),
+    )
 
     for t, row in input_data.iterrows():
         outage = is_outage_interval(t)  # 目前是否停電
@@ -263,6 +270,9 @@ def simulate_best_schedule(input_data, requested_schedule_kw):
         if terminal_request_kw is not None:
             requested_bess_kw = terminal_request_kw  # 改用終端 SOC 控制功率
 
+        requested_bess_kw = limit_request_for_terminal_soc(
+            requested_bess_kw, current_energy_kwh, energy_ceilings[t],
+        )
         constrained_request_kw = limit_bess_power_by_power_balance(  # 電力平衡限制後功率
             requested_bess_kw,
             load_demand_kw,
@@ -307,36 +317,58 @@ def simulate_best_schedule(input_data, requested_schedule_kw):
     return result
 
 
+SCENARIO_PATTERN = re.compile(r"(Summer|Winter)_(Weekday|Holiday)_([A-Za-z0-9]+)", re.I)
+
+
 def run(load_csv_path, pv_csv_path, tariff_csv_path, output_dir):
-    """兩種方案各跑一次 PSO，回傳並寫出兩份電池排程。"""
-    input_data = read_input_data(load_csv_path, pv_csv_path)  # 負載與 PV 輸入資料
-    tariff_df = _read_tariff_csv(tariff_csv_path)  # 電價規則資料表
-    output_dir = Path(output_dir)  # 結果輸出目錄
+    """執行單組資料。舊格式的個別檔案仍以 W 讀取。"""
+    return run_pair(
+        Path(load_csv_path), Path(pv_csv_path), _read_tariff_csv(tariff_csv_path),
+        output_dir,
+    )
+
+
+def run_pair(load_path, pv_path, tariff_df, output_dir):
+    load_match = SCENARIO_PATTERN.fullmatch(load_path.stem.removeprefix("Load_"))
+    pv_match = SCENARIO_PATTERN.fullmatch(pv_path.stem.removeprefix("PV_"))
+    if load_match or pv_match:
+        if not load_match or not pv_match or load_match[0].lower() != pv_match[0].lower():
+            raise ValueError(f"Load 和 PV 情境不一致：{load_path.name} / {pv_path.name}")
+        season_name, day_name, _ = load_match[0].lower().split("_")
+        season = "summer" if season_name == "summer" else "non_summer"
+        day_type = "weekday" if day_name == "weekday" else "off_peak_day"
+        scenario = load_match[0].lower()
+        input_data = read_input_data(load_path, pv_path, power_to_kw=1.0)
+    else:
+        season, day_type = TARIFF_SEASON, TARIFF_DAY_TYPE
+        scenario = f"{season}_{day_type}"
+        input_data = read_input_data(load_path, pv_path)
+    output_dir = Path(output_dir)
+    if load_match:
+        scenario_dir = "_".join(part.capitalize() for part in scenario.split("_"))
+        output_dir = output_dir / scenario_dir
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    all_results = {}  # 兩種電價方案的完整結果
+    all_results = {}
     for tariff_type in TARIFF_TYPES:
-        tariff_input = input_data.copy()  # 加入目前方案電價的模擬輸入
-        tariff_input["price_per_kwh"] = build_price_curve(  # 每時段電價
-            tariff_df,
-            tariff_input["Time"],
-            tariff_type,
-        )
+        tier_cost = None
+        if tariff_type == "non_tou":
+            prices = [0.0] * NUM_INTERVALS
+            tier_cost = build_non_tou_cost(tariff_df, season)
+        else:
+            prices = build_price_curve(
+                tariff_df, input_data["Time"], tariff_type, season, day_type,
+            ).to_numpy()
 
-        pso_result = run_pso(  # PSO 最佳化結果
-            tariff_input["critical_load_kw"].to_numpy(),
-            tariff_input["noncritical_load_kw"].to_numpy(),
-            tariff_input["pv_kw"].to_numpy(),
-            tariff_input["price_per_kwh"].to_numpy(),
+        pso_result = run_pso(
+            input_data["critical_load_kw"].to_numpy(),
+            input_data["noncritical_load_kw"].to_numpy(),
+            input_data["pv_kw"].to_numpy(),
+            prices,
+            tier_cost=tier_cost,
         )
-        battery_result = simulate_best_schedule(  # 最佳排程的逐時段模擬結果
-            tariff_input,
-            pso_result["after_position"],
-        )
-
-        output_path = (  # 目前電價方案的結果檔案路徑
-            output_dir / OUTPUT_CSV_PATHS[tariff_type].name
-        )
+        battery_result = simulate_best_schedule(input_data, pso_result["after_position"])
+        output_path = output_dir / f"battery_usage_{tariff_type}_{scenario}_15min.csv"
         battery_result.to_csv(
             output_path,
             index=False,
@@ -350,7 +382,7 @@ def run(load_csv_path, pv_csv_path, tariff_csv_path, output_dir):
             output_dir
             / (
                 f"pso_iteration_history_{tariff_type}_"
-                f"{TARIFF_SEASON}_{TARIFF_DAY_TYPE}_15min.csv"
+                f"{scenario}_15min.csv"
             )
         )
         iteration_history.to_csv(
@@ -368,7 +400,7 @@ def run(load_csv_path, pv_csv_path, tariff_csv_path, output_dir):
         }
 
         print(
-            f"{tariff_type}: fitness={pso_result['after_fitness']:.6f}, "
+            f"{scenario}/{tariff_type}: fitness={pso_result['after_fitness']:.6f}, "
             f"iterations={pso_result['actual_iterations']}, "
             f"stopped_early={pso_result['stopped_early']}, "
             f"final_soc={battery_result['soc_percent'].iloc[-1]:.6f}%, "
@@ -380,17 +412,88 @@ def run(load_csv_path, pv_csv_path, tariff_csv_path, output_dir):
     return all_results
 
 
+def build_non_tou_cost(tariff_df, season):
+    rules = tariff_df.loc[
+        (tariff_df["tariff_type"] == "non_tou")
+        & (tariff_df["charge_type"] == "energy")
+        & (tariff_df["period_type"] == "monthly_tier")
+        & (tariff_df["season"] == season)
+    ]
+    rules = _to_numeric_columns(rules, ["threshold_kwh", "price"], "非時間電價")
+    rules = rules.sort_values("threshold_kwh")
+    thresholds = rules["threshold_kwh"].tolist()
+    rates = rules["price"].tolist()
+    if (not thresholds or thresholds[0] != 0
+            or len(set(thresholds)) != len(thresholds)
+            or not all(0 < rate < float("inf") for rate in rates)
+            or not all(0 <= threshold < float("inf") for threshold in thresholds)):
+        raise ValueError(f"非時間電價的 {season} 累進級距無效")
+
+    # 每個情境只有一天。以同一天重複 60 天估算雙月帳單，級距加倍，
+    # 再換算回每日成本，維持與每日停電懲罰和時間電價相同的尺度。
+    daily_thresholds = [threshold * 2 / 60 for threshold in thresholds]
+    tiers = tuple(zip(
+        daily_thresholds,
+        daily_thresholds[1:] + [float("inf")],
+        rates,
+    ))
+
+    def daily_cost(grid_kwh):
+        return sum(
+            max(0.0, min(grid_kwh, upper) - lower) * rate
+            for lower, upper, rate in tiers
+        )
+
+    return daily_cost
+
+
+def run_batch(input_dir, tariff_csv_path, output_dir):
+    files_by_kind = {}
+    for kind in ("Load", "PV"):
+        paths_by_case = {}
+        for path in sorted((input_dir / kind).glob(f"{kind}_*.csv")):
+            scenario = path.stem.split("_", 1)[1].lower()
+            if not SCENARIO_PATTERN.fullmatch(scenario):
+                raise ValueError(f"無法辨識情境檔名：{path.name}")
+            if scenario in paths_by_case:
+                raise ValueError(f"重複的情境檔案：{path.name}")
+            paths_by_case[scenario] = path
+        files_by_kind[kind] = paths_by_case
+
+    load_files, pv_files = files_by_kind["Load"], files_by_kind["PV"]
+    if not load_files and not pv_files:
+        raise ValueError(f"找不到 Load 或 PV 情境檔案：{input_dir}")
+    if load_files.keys() != pv_files.keys():
+        raise ValueError(
+            f"缺少 Load：{sorted(pv_files.keys() - load_files.keys())}；"
+            f"缺少 PV：{sorted(load_files.keys() - pv_files.keys())}"
+        )
+
+    tariff_df = _read_tariff_csv(tariff_csv_path)
+    return {
+        scenario: run_pair(load_path, pv_files[scenario], tariff_df, output_dir)
+        for scenario, load_path in load_files.items()
+    }
+
+
 def parse_args():
     parser = argparse.ArgumentParser(  # 命令列參數解析器
-        description="夏月平日兩段式／三段式 15 分鐘 HEMS + PSO 模擬"
+        description="批次產生兩段式、三段式與非時間電價的 15 分鐘 PSO 排程"
     )
-    parser.add_argument("--load", type=Path, default=LOAD_CSV_PATH)
-    parser.add_argument("--pv", type=Path, default=PV_CSV_PATH)
+    parser.add_argument("--input-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--load", type=Path)
+    parser.add_argument("--pv", type=Path)
     parser.add_argument("--tariff", type=Path, default=TARIFF_CSV_PATH)
-    parser.add_argument("--output-dir", type=Path, default=OUTPUT_CSV_PATHS["two_stage"].parent)
-    return parser.parse_args()
+    parser.add_argument("--output-dir", type=Path, default=RESULT_DIR)
+    args = parser.parse_args()
+    if (args.load is None) != (args.pv is None):
+        parser.error("--load 與 --pv 必須一起指定")
+    return args
 
 
 if __name__ == "__main__":
-    args = parse_args()  # 使用者輸入的命令列參數
-    run(args.load, args.pv, args.tariff, args.output_dir)
+    args = parse_args()
+    if args.load is None:
+        run_batch(args.input_dir, args.tariff, args.output_dir)
+    else:
+        run(args.load, args.pv, args.tariff, args.output_dir)

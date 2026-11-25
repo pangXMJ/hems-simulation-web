@@ -142,6 +142,28 @@ def terminal_soc_request_kw(current_energy_kwh, interval_index):
     return 0.0
 
 
+def terminal_energy_ceilings(load_kw, critical_load_kw, pv_kw):
+    """各時段結束時仍可在不逆送電的前提下回到目標的最高能量。"""
+    ceilings = [0.0] * NUM_INTERVALS
+    ceiling = TARGET_FINAL_SOC * BESS_CAPACITY_KWH
+    for t in range(NUM_INTERVALS - 1, -1, -1):
+        ceilings[t] = ceiling
+        demand_kw = critical_load_kw[t] if is_outage_interval(t) else load_kw[t]
+        discharge_kw = min(P_BESS_MAX_KW, max(0.0, demand_kw - pv_kw[t]))
+        ceiling += discharge_kw * DT / ETA_DISCHARGE
+    return ceilings
+
+
+def limit_request_for_terminal_soc(requested_kw, energy_kwh, ceiling_kwh):
+    """保留之後回到目標 SOC 所需的放電空間。"""
+    gap_kwh = energy_kwh - ceiling_kwh
+    if gap_kwh > 0:
+        minimum_kw = gap_kwh * ETA_DISCHARGE / DT
+    else:
+        minimum_kw = gap_kwh / (ETA_CHARGE * DT)
+    return max(requested_kw, minimum_kw)
+
+
 def _validate_series(*series):
     if any(len(values) != NUM_INTERVALS for values in series):
         lengths = [len(values) for values in series]  # 各輸入序列的實際長度
@@ -154,6 +176,9 @@ def hems_objective(
     noncritical_load_kw,
     pv_kw,
     price_per_kwh,
+    *,
+    tier_cost=None,
+    energy_ceilings=None,
 ):
     """計算一組 96 點電池排程的電費與限制懲罰，數值越小越好。"""
     _validate_series(
@@ -164,8 +189,13 @@ def hems_objective(
         price_per_kwh,
     )
 
+    if energy_ceilings is None:
+        load_kw = np.add(critical_load_kw, noncritical_load_kw)
+        energy_ceilings = terminal_energy_ceilings(load_kw, critical_load_kw, pv_kw)
+
     current_energy_kwh = INITIAL_SOC * BESS_CAPACITY_KWH  # 目前電池能量（kWh）
     total_cost = 0.0  # 累計購電費用
+    grid_import_kwh = 0.0
     penalty = 0.0  # 累計限制懲罰值
 
     for t in range(NUM_INTERVALS):
@@ -179,6 +209,9 @@ def hems_objective(
         if terminal_request_kw is not None:
             requested_bess_kw = terminal_request_kw  # 改用終端 SOC 控制功率
 
+        requested_bess_kw = limit_request_for_terminal_soc(
+            requested_bess_kw, current_energy_kwh, energy_ceilings[t],
+        )
         load_demand_kw = (
             critical_load_kw[t]
             if outage
@@ -220,9 +253,9 @@ def hems_objective(
             )
             grid_import_kw = max(net_grid_kw, 0.0)  # 電網購電功率
             curtailment_kw = max(-net_grid_kw, 0.0)  # 多餘棄電功率
-            total_cost += (  # 累加此時段購電費用
-                grid_import_kw * DT * price_per_kwh[t]
-            )
+            interval_import_kwh = grid_import_kw * DT
+            grid_import_kwh += interval_import_kwh
+            total_cost += interval_import_kwh * price_per_kwh[t]
 
         penalty += (  # 累加棄電懲罰
             CURTAILMENT_PENALTY_WEIGHT * curtailment_kw * DT
@@ -234,10 +267,12 @@ def hems_objective(
         * (TARGET_FINAL_SOC - final_soc) ** 2
     )
 
+    if tier_cost is not None:
+        total_cost = tier_cost(grid_import_kwh)
     return total_cost + penalty
 
 
-def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh):
+def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh, *, tier_cost=None):
     """執行 96 維 PSO，回傳最佳排程、fitness 與逐代指標。"""
     _validate_series(
         critical_load_kw,
@@ -246,6 +281,8 @@ def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh):
         price_per_kwh,
     )
 
+    load_kw = np.add(critical_load_kw, noncritical_load_kw)
+    energy_ceilings = terminal_energy_ceilings(load_kw, critical_load_kw, pv_kw)
     rng = np.random.default_rng(RANDOM_SEED)  # 固定種子的亂數產生器
     lower_bound = -P_BESS_MAX_KW  # 粒子位置下限（最大充電功率）
     upper_bound = P_BESS_MAX_KW  # 粒子位置上限（最大放電功率）
@@ -268,6 +305,8 @@ def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh):
             noncritical_load_kw,
             pv_kw,
             price_per_kwh,
+            tier_cost=tier_cost,
+            energy_ceilings=energy_ceilings,
         )
 
     pbest_positions = positions.copy()  # 各粒子的歷史最佳位置
