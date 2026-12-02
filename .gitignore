@@ -30,3 +30,6 @@ test_files/
 *.pt
 *.pth
 *.pkl
+
+# Generated simulation and analysis output
+/output/

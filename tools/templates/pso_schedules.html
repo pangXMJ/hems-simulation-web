@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="逐時探索住宅負載、太陽能發電與粒子群最佳化的電池排程。">
+<title>住宅能源排程｜PSO 成果展示</title>
+<style>
+:root{color-scheme:light;--ink:#173029;--muted:#526960;--line:#dce5df;--paper:#fff;--green:#275740;--mint:#d9f0de}
+*{box-sizing:border-box}body{margin:0;background:#f1f5f0;color:var(--ink);font:16px/1.5 system-ui,"Microsoft JhengHei",sans-serif}
+h1,h2,p{margin:0}button,select,input{font:inherit}button,select{color:var(--ink)}:focus-visible{outline:3px solid #ae661a;outline-offset:3px}
+.hero{background:#193c30;color:#f6fbf5;border-bottom:5px solid #97bd7d}
+.wrap{width:min(1512px,calc(100% - 64px));margin:auto}
+.intro{padding:clamp(30px,5vw,64px) 0 clamp(30px,4vw,52px)}
+.kicker{color:#c9e4bd;font-size:.9rem;font-weight:720;letter-spacing:.1em;margin-bottom:8px}
+h1{font-size:clamp(2.1rem,5vw,4.4rem);font-weight:760;letter-spacing:-.055em;line-height:1.12}
+.intro p:last-child{margin-top:14px;color:#d1e5d9;font-size:clamp(1rem,2vw,1.2rem)}
+main{padding:24px 0 46px}.panel{border:1px solid var(--line);background:var(--paper);border-radius:15px;padding:clamp(16px,2.5vw,36px);margin-bottom:18px}
+.controls{display:flex;align-items:end;flex-wrap:wrap;gap:12px 20px;margin-bottom:18px}.field{display:grid;gap:5px;font-weight:700;font-size:.9rem}
+select{appearance:none;border:1px solid #9db2a5;border-radius:8px;background:#fff;padding:9px 38px 9px 12px;min-height:44px;background-image:linear-gradient(45deg,transparent 50%,#3d6653 50%),linear-gradient(135deg,#3d6653 50%,transparent 50%);background-position:calc(100% - 17px) 51%,calc(100% - 12px) 51%;background-size:5px 5px;background-repeat:no-repeat}
+#outage-status{margin:0 0 10px auto;color:var(--muted);font-size:.9rem}
+h2{font-size:clamp(1.25rem,2.4vw,1.75rem);letter-spacing:-.025em}.caption{color:var(--muted);font-size:.92rem;margin-top:4px}
+figure{margin:0}.plot{margin-top:20px}.plot + .plot{margin-top:26px;border-top:1px solid var(--line);padding-top:20px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 17px;margin:10px 0 4px;font-size:.88rem;color:var(--muted)}
+.legend label{display:flex;align-items:center;gap:6px}.legend input{accent-color:var(--green)}.swatch{width:19px;border-top:3px solid var(--color)}
+canvas{display:block;width:100%;touch-action:pan-y}.demand{height:clamp(300px,35vw,465px)}.battery{height:clamp(230px,25vw,330px)}.soc{height:235px}
+.interval{margin-top:14px;padding:17px;background:#eef5ed;border:1px solid #d6e4d6;border-radius:12px}
+.interval-head{display:flex;flex-wrap:wrap;align-items:center;gap:9px 14px}.interval-head strong{font-size:1.17rem;font-variant-numeric:tabular-nums}
+.interval-head .caption{margin:0}.shift{min-width:42px;min-height:36px;background:white;border:1px solid #a7baac;border-radius:7px;font-weight:700;cursor:pointer}.shift:disabled{opacity:.4;cursor:default}
+#time-slider{display:block;width:100%;accent-color:var(--green);margin:11px 0 14px}
+.values{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:8px;margin:0}.values div{background:#fff;border-radius:8px;padding:8px 11px}.values dt{font-size:.86rem;color:var(--muted)}.values dd{margin:2px 0 0;font-weight:720;font-variant-numeric:tabular-nums}
+.tablescroll{overflow:auto;margin-top:12px}table{border-collapse:collapse;width:100%;min-width:490px;font-variant-numeric:tabular-nums}th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}thead th{background:#edf4ee;font-size:.89rem}tbody tr[data-current="true"]{background:#edf4ee}
+details{margin-top:18px}summary{width:fit-content;cursor:pointer;font-weight:700}
+@media(max-width:650px){.wrap{width:calc(100% - 24px)}.controls{gap:9px}.field{max-width:100%}select{max-width:100%;font-size:.93rem}#outage-status{margin:0;flex-basis:100%}.values{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap intro">
+<p class="kicker">粒子群最佳化 · PSO 成果展示</p>
+<h1>住宅能源排程</h1>
+<p>比較三種電價方案，逐時查看住宅負載、太陽能發電與電池如何調度。</p>
+</div></header>
+<main class="wrap">
+<div class="controls">
+<label class="field">模擬情境<select id="scenario"></select></label>
+<label class="field">電價方案<select id="tariff"></select></label>
+<p id="outage-status"></p>
+</div>
+<section class="panel" aria-labelledby="detail-title">
+<h2 id="detail-title">一天的用電與電池調度</h2>
+<p class="caption">移動游標、點選圖表或拖曳時間滑桿，可同步查看同一時段。</p>
+<figure class="plot">
+<h2>負載與供電</h2>
+<div class="legend" id="demand-legend" aria-label="顯示或隱藏供電曲線"></div>
+<canvas id="demand" class="demand" aria-label="按時間顯示用電負載、太陽能發電、台電購電與售電，單位為千瓦"></canvas>
+</figure>
+<figure class="plot">
+<h2>電池充放電功率</h2>
+<div class="legend"><span>零線以上為放電，零線以下為充電</span></div>
+<canvas id="battery" class="battery" aria-label="按時間顯示電池充放電功率，單位為千瓦"></canvas>
+</figure>
+<div class="interval">
+<div class="interval-head">
+<button class="shift" id="previous" type="button" aria-label="上一個十五分鐘">−</button>
+<strong id="current-time"></strong>
+<button class="shift" id="next" type="button" aria-label="下一個十五分鐘">+</button>
+<span class="caption" id="power-status"></span>
+</div>
+<input id="time-slider" type="range" min="0" max="95" step="1" aria-label="選擇十五分鐘時段">
+<dl class="values">
+<div><dt>用電負載</dt><dd id="value-load"></dd></div>
+<div><dt>這段負載用電量</dt><dd id="value-energy"></dd></div>
+<div><dt>電池充放電</dt><dd id="value-battery"></dd></div>
+<div><dt>太陽能發電</dt><dd id="value-pv"></dd></div>
+<div><dt>台電購電</dt><dd id="value-grid"></dd></div>
+<div><dt>太陽能售電</dt><dd id="value-sell"></dd></div>
+<div><dt>時段結束電量</dt><dd id="value-soc"></dd></div>
+</dl>
+</div>
+<details id="interval-details">
+<summary>查看全部 96 個時段的數值</summary>
+<div class="tablescroll" tabindex="0"><table>
+<thead><tr><th scope="col">時段</th><th scope="col">負載（千瓦）</th><th scope="col">負載用電（度）</th><th scope="col">電池動作</th><th scope="col">電池功率（千瓦）</th><th scope="col">結束電量</th></tr></thead>
+<tbody id="readings"></tbody>
+</table></div>
+</details>
+</section>
+<section class="panel" aria-labelledby="summary-title">
+<h2 id="summary-title">每日方案比較</h2>
+<div class="tablescroll" tabindex="0"><table>
+<thead><tr><th scope="col">電價方案</th><th scope="col">購電（度）</th><th scope="col">售電（度）</th><th scope="col">電池充電（度）</th><th scope="col">電池放電（度）</th><th scope="col">日終電量</th></tr></thead>
+<tbody id="summary-rows"></tbody>
+</table></div>
+<figure class="plot">
+<h2>電池剩餘電量</h2>
+<p class="caption">曲線顯示各電價方案在每個時段結束時的電量百分比。</p>
+<div class="legend" id="soc-legend" aria-label="顯示或隱藏電價方案"></div>
+<canvas id="soc" class="soc" aria-label="比較各電價方案的電池剩餘電量，單位為百分比"></canvas>
+</figure>
+</section>
+</main>
+<script id="schedule-data" type="application/json">__SCHEDULE_DATA__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const scenarios = JSON.parse($("schedule-data").textContent);
+const plans = [
+  {id:"two_stage", name:"兩段式電價", color:"#234b7c", dash:[]},
+  {id:"three_stage", name:"三段式電價", color:"#a34b0a", dash:[9,5]},
+  {id:"progressive", name:"累進電價", color:"#7a4385", dash:[3,5]}
+];
+const demand = [
+  {id:"load", name:"用電負載", color:"#1d4a67", dash:[]},
+  {id:"pv", name:"太陽能發電", color:"#986109", dash:[8,4]},
+  {id:"grid", name:"台電購電", color:"#a53353", dash:[4,4]},
+  {id:"sell", name:"太陽能售電", color:"#257058", dash:[11,4,2,4]}
+];
+const battery = [
+  {name:"放電", color:"#235b9c", dash:[]},
+  {name:"充電", color:"#2d7855", dash:[]}
+];
+const labels = {summer:"夏月", non_summer:"非夏月", weekday:"平日", off_peak_day:"離峰日", sunny:"晴天", cloudy:"陰天", rainy:"雨天"};
+function scenarioLabel(key) {
+  const match = key.match(/^(.*?)(summer|non_summer)_(weekday|off_peak_day)_(sunny|cloudy|rainy)(?:_outage(\d{2})(\d{2})-(\d{2})(\d{2}))?$/);
+  if (!match) return key;
+  const [, batch, season, day, weather, sh, sm, eh, em] = match;
+  return (batch ? batch.trim() + " " : "") + [labels[season], labels[day], labels[weather]].join(" · ") +
+    (sh ? " · 停電 " + sh + ":" + sm + "–" + eh + ":" + em : "");
+}
+function time(step) {
+  return String(Math.floor(step/4)).padStart(2,"0") + ":" + String(step%4*15).padStart(2,"0");
+}
+const interval = step => time(step) + "–" + time(step+1);
+const number = n => n.toFixed(2);
+const power = n => number(Math.abs(n)) + " 千瓦";
+const action = n => n > 0.000001 ? "放電" : n < -0.000001 ? "充電" : "待機";
+const schedules = () => scenarios[$("scenario").value].schedules;
+const values = () => schedules()[$("tariff").value];
+const chartIds = ["demand","battery","soc"];
+let cursor = 48;
+function legend(id, lines) {
+  for (const line of lines) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = true;
+    input.addEventListener("change", redraw);
+    line.toggle = input;
+    const swatch = document.createElement("span");
+    swatch.className = "swatch";
+    swatch.style.setProperty("--color",line.color);
+    if(line.dash.length) swatch.style.borderTopStyle = "dashed";
+    label.append(input,swatch,line.name);
+    $(id).append(label);
+  }
+}
+function setup() {
+  const keys = Object.keys(scenarios);
+  for (const key of keys) $("scenario").add(new Option(scenarioLabel(key),key));
+  if (keys.includes("summer_weekday_sunny")) $("scenario").value = "summer_weekday_sunny";
+  legend("demand-legend",demand);
+  legend("soc-legend",plans);
+  $("scenario").addEventListener("change",selectTariffs);
+  $("tariff").addEventListener("change",refresh);
+  $("time-slider").addEventListener("input",e=>selectTime(Number(e.target.value)));
+  $("previous").addEventListener("click",()=>selectTime(cursor-1));
+  $("next").addEventListener("click",()=>selectTime(cursor+1));
+  $("interval-details").addEventListener("toggle",()=>{ if ($("interval-details").open) table(); });
+  for (const id of chartIds) {
+    const canvas = $(id);
+    const inspect = e => {
+      const rect = canvas.getBoundingClientRect();
+      selectTime(Math.floor((e.clientX-rect.left-56)/(rect.width-82)*96));
+    };
+    canvas.addEventListener("pointermove",e=>{ if(e.pointerType==="mouse") inspect(e); });
+    canvas.addEventListener("pointerdown",inspect);
+  }
+  new ResizeObserver(redraw).observe($("demand"));
+  selectTariffs();
+}
+function selectTariffs() {
+  const previous = $("tariff").value;
+  $("tariff").replaceChildren();
+  for (const plan of plans) {
+    plan.toggle.disabled = !schedules()[plan.id];
+    if (!plan.toggle.disabled) $("tariff").add(new Option(plan.name,plan.id));
+  }
+  if(schedules()[previous]) $("tariff").value = previous;
+  refresh();
+}
+function row(cells) {
+  const tr = document.createElement("tr");
+  cells.forEach((value,index)=>{
+    const td = document.createElement(index===0?"th":"td");
+    if(index===0) td.scope="row";
+    td.textContent=value;
+    tr.append(td);
+  });
+  return tr;
+}
+function refresh() {
+  const s = values();
+  const start = s.outage.indexOf(true);
+  $("outage-status").textContent = start < 0 ? "全天不停電" : "停電 " + time(start) + "–" + time(s.outage.lastIndexOf(true)+1);
+  $("summary-rows").replaceChildren();
+  for (const plan of plans) {
+    const p = schedules()[plan.id];
+    if(!p) continue;
+    const sum = fn => p.power.reduce((total,v)=>total+fn(v),0)/4;
+    const tr = row([plan.name,number(p.grid_kwh),number(p.sell_kwh),number(sum(v=>Math.max(-v,0))),
+      number(sum(v=>Math.max(v,0))),number(p.soc.at(-1))+"%"]);
+    tr.dataset.current = String(plan.id === $("tariff").value);
+    $("summary-rows").append(tr);
+  }
+  if ($("interval-details").open) table();
+  selectTime(cursor);
+}
+function table() {
+  const s = values();
+  $("readings").replaceChildren(...s.load.map((load,i)=>
+    row([interval(i),number(load),number(load/4),action(s.power[i]),number(Math.abs(s.power[i])),number(s.soc[i])+"%"])));
+}
+function selectTime(index) {
+  cursor = Math.max(0,Math.min(95,index));
+  const s = values(), i = cursor, charge = s.power[i];
+  $("time-slider").value = i;
+  $("time-slider").setAttribute("aria-valuetext",interval(i));
+  $("previous").disabled = i===0;
+  $("next").disabled = i===95;
+  $("current-time").textContent = interval(i);
+  $("power-status").textContent = s.outage[i] ? "停電中 · 負載為原始需求" : "正常供電";
+  for (const key of ["load","pv","grid","sell"]) $("value-"+key).textContent = power(s[key][i]);
+  $("value-energy").textContent = number(s.load[i]/4) + " 度";
+  $("value-battery").textContent = action(charge) + " " + power(charge);
+  $("value-soc").textContent = number(s.soc[i]) + "%";
+  redraw();
+}
+function redraw() {
+  if (!$("tariff").value) return;
+  const s = values();
+  const powerMax = Math.max(1,...s.power.map(Math.abs));
+  const batteryLimit = Math.ceil(powerMax/2)*2;
+  const visibleDemand = demand.filter(line=>line.toggle.checked).map(line=>({...line,values:s[line.id]}));
+  const demandStep = Math.max(.25,Math.ceil(Math.max(0,...visibleDemand.flatMap(line=>line.values))*1.1)/4);
+  draw("demand",visibleDemand,0,demandStep*4,4);
+  draw("battery",battery.map((line,i)=>({...line,values:s.power.map(n=>i===0?Math.max(n,0):Math.min(n,0))})), -batteryLimit,batteryLimit,4);
+  draw("soc",plans.filter(p=>p.toggle.checked && schedules()[p.id]).map(p=>({...p,values:schedules()[p.id].soc})),0,100,4);
+}
+function draw(id,lines,min,max,steps) {
+  const canvas=$(id), {width,height}=canvas.getBoundingClientRect(), scale=window.devicePixelRatio||1;
+  if(width<100) return;
+  canvas.width=Math.round(width*scale); canvas.height=Math.round(height*scale);
+  const ctx=canvas.getContext("2d");
+  ctx.scale(scale,scale);
+  const left=56,right=width-26,top=30,bottom=height-30;
+  const x=i=>left+i/96*(right-left);
+  const y=n=>bottom-(n-min)/(max-min)*(bottom-top);
+  const stroke=(x1,y1,x2,y2,color,size=1)=>{
+    ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=size;
+    ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();
+  };
+  const shade=(from,to,color)=>{ctx.fillStyle=color;ctx.fillRect(x(from),top,x(to)-x(from),bottom-top);};
+  values().outage.forEach((isOut,i)=>{if(isOut) shade(i,i+1,"#e5ebe7");});
+  shade(cursor,cursor+1,"#d6ebd8");
+  ctx.font="13px system-ui, sans-serif";ctx.fillStyle="#526960";ctx.textBaseline="middle";
+  ctx.textAlign="left";ctx.fillText(id==="soc"?"百分比（%）":"功率（千瓦）",left,14);
+  ctx.textAlign="right";
+  for(let i=0;i<=steps;i++){
+    const n=min+(max-min)*i/steps;
+    stroke(left,y(n),right,y(n),n===0?"#708a7a":"#dfe7e1",n===0?1.4:1);
+    ctx.fillText(n.toLocaleString("zh-TW",{maximumFractionDigits:2}),left-8,y(n));
+  }
+  ctx.textAlign="center";
+  const tick=width<520?24:width<900?12:8;
+  for(let i=0;i<=96;i+=tick){
+    stroke(x(i),top,x(i),bottom,"#e4ebe5");
+    ctx.fillText(time(i),x(i),bottom+16);
+  }
+  stroke(x(cursor+.5),top,x(cursor+.5),bottom,"#6a9c75",1.2);
+  for(const line of lines){
+    ctx.beginPath();ctx.strokeStyle=line.color;ctx.lineWidth=2.65;ctx.setLineDash(line.dash);
+    if(id==="soc"){
+      line.values.forEach((v,i)=>i===0?ctx.moveTo(x(i+1),y(v)):ctx.lineTo(x(i+1),y(v)));
+    }else{
+      ctx.moveTo(x(0),y(line.values[0]));
+      line.values.forEach((v,i)=>{ ctx.lineTo(x(i),y(v));ctx.lineTo(x(i+1),y(v)); });
+    }
+    ctx.stroke();ctx.setLineDash([]);
+    if(id==="battery" && line.values[cursor]===0) continue;
+    ctx.beginPath();ctx.fillStyle=line.color;
+    ctx.arc(x(cursor+(id==="soc"?1:.5)),y(line.values[cursor]),4.2,0,Math.PI*2);ctx.fill();
+  }
+}
+setup();
+</script>
+</body>
+</html>
