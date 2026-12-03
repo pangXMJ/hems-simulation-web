@@ -324,7 +324,7 @@ def build_progressive_cost(tariff_df, season, monthly_used_kwh=0.0):
 def run_pair(
     load_path, pv_path, tariff_df, output_dir, *,
     scenario=("summer", "weekday", "sunny"), settings=DEFAULT_SETTINGS,
-    tariff_types=TARIFF_TYPES, progressive_df=None, monthly_used_kwh=0.0,
+    tariff_types=TARIFF_TYPES, progressive_df=None, monthly_used_kwh=0.0, seed=None,
     load_power_to_kw=INPUT_POWER_W_TO_KW, pv_power_to_kw=INPUT_POWER_W_TO_KW,
 ):
     season, day_type, _ = scenario
@@ -352,7 +352,7 @@ def run_pair(
             input_data["critical_load_kw"].to_numpy(),
             input_data["noncritical_load_kw"].to_numpy(),
             input_data["pv_kw"].to_numpy(),
-            prices, tier_cost=tier_cost, settings=settings,
+            prices, tier_cost=tier_cost, settings=settings, seed=seed,
         )
         battery_result = simulate_best_schedule(
             input_data, pso_result["after_position"], settings=settings,
@@ -383,7 +383,7 @@ def run_pair(
             "net_cost": purchase_cost - export_income,
         }
         print(
-            f"{scenario_name}/{tariff_type}: SOC={battery_result['soc_percent'].iloc[-1]:.2f}%, "
+            f"{scenario_name}/{tariff_type}: seed={pso_result['seed']}, SOC={battery_result['soc_percent'].iloc[-1]:.2f}%, "
             f"購電={grid_energy.sum():.3f} 度, 售電={export_kwh:.3f} 度, "
             f"淨電費={purchase_cost - export_income:.2f} 元, {output_path}"
         )
@@ -430,11 +430,14 @@ def parse_args():
     parser.add_argument("--outage-end", help="停電結束 HH:MM")
     parser.add_argument("--monthly-used-kwh", type=float, default=0.0)
     parser.add_argument("--bess-max-kw", type=float, default=DEFAULT_SETTINGS.bess_max_kw)
+    parser.add_argument("--seed", type=int, help="指定亂數種子以重跑，省略時自動抽樣")
     parser.add_argument("--output-dir", type=Path, default=RESULT_DIR)
     args = parser.parse_args()
     if (args.outage_start is None) != (args.outage_end is None):
         parser.error("停電開始及結束時間必須一起指定")
     try:
+        if args.seed is not None and args.seed < 0:
+            raise ValueError("亂數種子必須為非負整數")
         args.settings = SimulationSettings(
             time_to_interval(args.outage_start) if args.outage_start else 0,
             time_to_interval(args.outage_end) if args.outage_end else 0,
@@ -452,6 +455,7 @@ def main():
     tariff_types = (args.tariff_type,) if args.tariff_type else TARIFF_TYPES
     options = {
         "settings": args.settings,
+        "seed": args.seed,
         "tariff_types": tariff_types,
         "monthly_used_kwh": args.monthly_used_kwh,
         "progressive_df": (

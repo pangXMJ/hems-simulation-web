@@ -1,5 +1,7 @@
 """PSO 演算法、目標函數與共用電池計算。"""
 
+from secrets import randbits
+
 import numpy as np
 
 from pso.config import (
@@ -24,7 +26,6 @@ from pso.config import (
     NUM_INTERVALS,
     NUM_PARTICLES,
     OUTAGE_SOC_MIN,
-    RANDOM_SEED,
     SOCIAL_COEFFICIENT,
     SOC_MAX,
     SOC_MIN,
@@ -195,7 +196,7 @@ def hems_objective(
     return total_cost - export_income + penalty
 
 
-def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh, *, tier_cost=None, settings=DEFAULT_SETTINGS):
+def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh, *, tier_cost=None, settings=DEFAULT_SETTINGS, trace=None, seed=None):
     """執行 96 維 PSO，回傳最佳排程、fitness 與逐代指標。"""
     _validate_series(
         critical_load_kw,
@@ -204,7 +205,9 @@ def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh, *, tier
         price_per_kwh,
     )
 
-    rng = np.random.default_rng(RANDOM_SEED)  # 固定種子的亂數產生器
+    # 未指定時抽出新種子，記下實際使用的值，供之後重跑。
+    seed = randbits(32) if seed is None else seed
+    rng = np.random.default_rng(seed)
     lower_bound = -settings.bess_max_kw  # 粒子位置下限（最大充電功率）
     upper_bound = settings.bess_max_kw  # 粒子位置上限（最大放電功率）
 
@@ -250,6 +253,7 @@ def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh, *, tier
     iteration_history = [  # iteration=0 代表尚未開始更新粒子的初始狀態
         {
             "iteration": 0,
+            "seed": seed,
             "inertia": float(INERTIA_MAX),
             "gbest_fitness": gbest_fitness,
             "iteration_best_fitness": float(pbest_fitness.min()),
@@ -258,6 +262,9 @@ def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh, *, tier
             "swarm_diversity": calculate_swarm_diversity(),
         }
     ]
+    if trace is not None:
+        trace(0, positions, pbest_fitness, gbest_position, gbest_fitness)
+
     stopped_early = False
     stop_reason = f"已達最大迭代次數 {MAX_ITERATIONS}"
     last_relative_improvement = None
@@ -302,6 +309,7 @@ def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh, *, tier
         iteration_history.append(
             {
                 "iteration": iteration + 1,
+                "seed": seed,
                 "inertia": float(inertia),
                 "gbest_fitness": gbest_fitness,
                 "iteration_best_fitness": float(current_fitness_values.min()),
@@ -312,6 +320,8 @@ def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh, *, tier
         )
 
         actual_iteration = iteration + 1
+        if trace is not None:
+            trace(actual_iteration, positions, current_fitness_values, gbest_position, gbest_fitness)
         if (
             actual_iteration >= MIN_ITERATIONS
             and actual_iteration >= EARLY_STOP_PATIENCE
@@ -341,6 +351,7 @@ def run_pso(critical_load_kw, noncritical_load_kw, pv_kw, price_per_kwh, *, tier
             [record["gbest_fitness"] for record in iteration_history]
         ),
         "iteration_history": iteration_history,
+        "seed": seed,
         "actual_iterations": len(iteration_history) - 1,
         "stopped_early": stopped_early,
         "stop_reason": stop_reason,

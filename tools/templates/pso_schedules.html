@@ -32,6 +32,20 @@ canvas{display:block;width:100%;touch-action:pan-y}.demand{height:clamp(300px,35
 .tablescroll{overflow:auto;margin-top:12px}table{border-collapse:collapse;width:100%;min-width:490px;font-variant-numeric:tabular-nums}th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}thead th{background:#edf4ee;font-size:.89rem}tbody tr[data-current="true"]{background:#edf4ee}
 details{margin-top:18px}summary{width:fit-content;cursor:pointer;font-weight:700}
 @media(max-width:650px){.wrap{width:calc(100% - 24px)}.controls{gap:9px}.field{max-width:100%}select{max-width:100%;font-size:.93rem}#outage-status{margin:0;flex-basis:100%}.values{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.swarm-controls,.swarm-transport{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:15px 0}
+.swarm-controls button,.swarm-transport button{padding:8px 12px;border:1px solid #9db2a5;border-radius:8px;background:white;cursor:pointer}
+.swarm-controls [aria-pressed="true"],#swarm-play{background:#275740;color:white;border-color:#275740}
+.swarm-controls label,.swarm-transport label{font-size:.9rem}
+.swarm-controls input,.swarm-transport select{vertical-align:middle}
+.swarm-stage{border:1px solid #d5e3d8;border-radius:12px;background:#f7faf6}
+#swarm-canvas{height:clamp(300px,39vw,520px)}
+#swarm-seek{width:100%;accent-color:#275740;margin:0 0 8px}
+#swarm-iteration,#swarm-score{font-weight:720;font-variant-numeric:tabular-nums}
+#swarm-score{margin-bottom:10px}
+.swarm-key>[hidden]{display:none}.swarm-key>span{display:inline-flex;align-items:center;gap:6px}
+.particle-dot,.best-dot{width:11px;height:11px;display:inline-block;background:#2a6b9d;border-radius:50%}
+.best-dot{background:#b35020;border-radius:0;rotate:45deg}
 </style>
 </head>
 <body>
@@ -98,8 +112,41 @@ details{margin-top:18px}summary{width:fit-content;cursor:pointer;font-weight:700
 <canvas id="soc" class="soc" aria-label="比較各電價方案的電池剩餘電量，單位為百分比"></canvas>
 </figure>
 </section>
+<section class="panel" id="swarm-panel" aria-labelledby="swarm-title" hidden>
+<h2 id="swarm-title">粒子群如何找到最佳排程</h2>
+<p class="caption" id="swarm-example"></p>
+<div class="swarm-controls">
+<button type="button" class="swarm-mode" id="swarm-2d" aria-pressed="true">2D 平面</button>
+<button type="button" class="swarm-mode" id="swarm-3d" aria-pressed="false">3D 立體</button>
+<label id="swarm-zoom-label">視野
+<select id="swarm-zoom">
+<option value="fit">放大當代分布</option>
+<option value="fixed">固定視野比較各代</option>
+</select>
+</label>
+<label id="swarm-rotation" hidden>旋轉視角 <input id="swarm-angle" type="range" min="-180" max="180" value="-37"></label>
+</div>
+<div class="swarm-stage">
+<canvas id="swarm-canvas" aria-label="實際粒子群最佳化的粒子位置與歷史最佳解動畫"></canvas>
+</div>
+<div class="legend swarm-key">
+<span><i class="particle-dot"></i>粒子方案</span>
+<span><i class="best-dot"></i>歷史最佳解</span>
+<span id="swarm-direction">箭頭表示粒子從上一代到這一代的移動方向</span>
+</div>
+<div class="swarm-transport">
+<button type="button" id="swarm-play">播放</button>
+<button type="button" id="swarm-reset">回到起點</button>
+<label>播放速度 <select id="swarm-speed"><option value="1">正常</option><option value="2">兩倍</option><option value="0.5">半速</option></select></label>
+<output id="swarm-iteration"></output>
+</div>
+<input id="swarm-seek" type="range" min="0" step="1" aria-label="選擇粒子群迭代畫面">
+<p id="swarm-score"></p>
+<p class="caption">每顆粒子是一份 96 個時段的電池功率排程。平面使用主成分分析將實際排程投影到兩個軸，3D 高度為目標函數值（越低越好）。每個畫面對應一代，從初始化播放到最終一代。放大模式會隨當代分布調整座標，若要比較各代的實際收斂幅度，請切到固定視野。</p>
+</section>
 </main>
 <script id="schedule-data" type="application/json">__SCHEDULE_DATA__</script>
+<script id="swarm-data" type="application/json">__SWARM_DATA__</script>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
@@ -292,6 +339,148 @@ function draw(id,lines,min,max,steps) {
   }
 }
 setup();
+
+function setupSwarm() {
+  const trace = JSON.parse($("swarm-data").textContent);
+  if (!trace) return;
+  const frames = trace.frames, canvas = $("swarm-canvas"), seek = $("swarm-seek");
+  const play = $("swarm-play"), angle = $("swarm-angle");
+  let index = 0, dimension = 2, timer;
+  let extent = 1, low = Infinity, high = -Infinity;
+  for (const frame of frames) {
+    for (const [x,y,z] of [...frame.particles, frame.best]) {
+      extent = Math.max(extent, Math.abs(x), Math.abs(y));
+      low = Math.min(low,z); high = Math.max(high,z);
+    }
+  }
+  extent *= 1.12;
+  const tariff = plans.find(plan=>plan.id===trace.tariff);
+  $("swarm-example").textContent = scenarioLabel(trace.scenario) + " · " + tariff.name +
+    " · 全天不停電 · " + trace.particles + " 顆粒子 · 亂數種子 " + trace.seed;
+  $("swarm-panel").hidden = false;
+  seek.max = frames.length - 1;
+  function refreshSwarm() {
+    const frame = frames[index];
+    seek.value = index;
+    seek.setAttribute("aria-valuetext","第 " + frame.iteration + " 代");
+    $("swarm-iteration").textContent = "第 " + frame.iteration + "／" + trace.iterations + " 代";
+    $("swarm-score").textContent = "截至本代最佳目標值 " + number(frame.best[2]);
+    drawSwarm();
+  }
+  function stop() {
+    clearInterval(timer);
+    timer = undefined;
+    play.textContent = index === frames.length-1 ? "重新播放" : "播放";
+  }
+  function start() {
+    if(index===frames.length-1) index=0;
+    refreshSwarm();
+    play.textContent = "暫停";
+    timer = setInterval(()=>{
+      index++;
+      refreshSwarm();
+      if(index===frames.length-1) stop();
+    },155/Number($("swarm-speed").value));
+  }
+  function mode(value) {
+    dimension = value;
+    $("swarm-2d").setAttribute("aria-pressed",value===2);
+    $("swarm-3d").setAttribute("aria-pressed",value===3);
+    $("swarm-rotation").hidden=value===2;
+    $("swarm-zoom-label").hidden=value===3;
+    $("swarm-direction").hidden=value===3;
+    drawSwarm();
+  }
+  function drawSwarm() {
+    const {width,height} = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio||1;
+    if (width<100) return;
+    canvas.width = Math.round(width*dpr); canvas.height = Math.round(height*dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr,dpr);
+    const frame = frames[index], prev = frames[Math.max(0,index-1)];
+    const theta = Number(angle.value)*Math.PI/180, c = Math.cos(theta), s = Math.sin(theta);
+    const floor = Math.min(width/3.15,height/2.85);
+    const scaleX = (width-85)/2, scaleY = (height-85)/2;
+    const fit = dimension===2 && $("swarm-zoom").value==="fit";
+    const current = [...frame.particles, frame.best];
+    const view = [0,1].map(axis=>{
+      if (!fit) return {center:0, radius:extent};
+      const xs = current.map(point=>point[axis]);
+      const min = Math.min(...xs), max = Math.max(...xs);
+      return {center:(min+max)/2, radius:Math.max(.25,(max-min)*.64)};
+    });
+    const project = ([px,py,pz]) => {
+      const x = px/extent, y = py/extent;
+      if(dimension===2) return [
+        width/2+(px-view[0].center)/view[0].radius*scaleX,
+        height/2-(py-view[1].center)/view[1].radius*scaleY,
+      ];
+      const z = (pz-low)/(high-low||1), u = x*c-y*s,v=x*s+y*c;
+      return [width/2+u*floor,height*.67+v*floor*.34-z*height*.43,v];
+    };
+    const line = (a,b,color,w=1) => {
+      ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=w;
+      ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+    };
+    const label = (position,text) => {
+      ctx.fillStyle="#334f45";ctx.font="13px system-ui, sans-serif";ctx.textAlign="center";
+      ctx.fillText(text, Math.max(40,Math.min(width-40,position[0])),position[1]);
+    };
+    for(let i=-4;i<=4;i++){
+      const [vx,vy] = view;
+      const x=vx.center+i*vx.radius/4, y=vy.center+i*vy.radius/4;
+      const tint=i===0?"#9eafa2":"#dce7df";
+      line(project([vx.center-vx.radius,y,low]),project([vx.center+vx.radius,y,low]),tint);
+      line(project([x,vy.center-vy.radius,low]),project([x,vy.center+vy.radius,low]),tint);
+    }
+    if(dimension===2){
+      label([width/2,height-13],"主成分一");
+      label([55,height-13],number(view[0].center-view[0].radius));
+      label([width-50,height-13],number(view[0].center+view[0].radius));
+      label([52,22],"主成分二");
+    }else{
+      const foot=project([0,0,low]), summit=project([0,0,high]);
+      line(foot,summit,"#708a7a",1.5);
+      label([summit[0],Math.max(18,summit[1]-12)],"目標函數值");
+      for(const [x,y,text] of [[extent,0,"主成分一"],[0,extent,"主成分二"]]){
+        const point=project([x,y,low]);
+        label([point[0],point[1]+22],text);
+      }
+    }
+    const points = frame.particles.map((position,i)=>({i,to:project(position)}));
+    if(dimension===3) points.sort((a,b)=>a.to[2]-b.to[2]);
+    for(const {i,to} of points){
+      if(dimension===2 && index){
+        const from=project(prev.particles[i]), dx=to[0]-from[0],dy=to[1]-from[1];
+        const distance=Math.hypot(dx,dy);
+        if(distance>5){
+          const unitX=dx/distance,unitY=dy/distance, tip=[to[0]-unitX*5,to[1]-unitY*5];
+          line([tip[0]-unitX*Math.min(23,distance-2),tip[1]-unitY*Math.min(23,distance-2)],tip,"#4c8f76aa");
+          line(tip,[tip[0]-unitX*5+unitY*3,tip[1]-unitY*5-unitX*3],"#4c8f76aa");
+          line(tip,[tip[0]-unitX*5-unitY*3,tip[1]-unitY*5+unitX*3],"#4c8f76aa");
+        }
+      }
+      ctx.beginPath();ctx.arc(to[0],to[1],4.2,0,Math.PI*2);
+      ctx.fillStyle="#2a6b9dc2";ctx.fill();
+    }
+    const [x,y]=project(frame.best);
+    if(dimension===3) line([x,y],project([frame.best[0],frame.best[1],low]),"#b3502055");
+    ctx.save();ctx.translate(x,y);ctx.rotate(Math.PI/4);
+    ctx.fillStyle="#b35020";ctx.strokeStyle="#fff";ctx.lineWidth=2;
+    ctx.fillRect(-6,-6,12,12);ctx.strokeRect(-6,-6,12,12);ctx.restore();
+  }
+  play.addEventListener("click",()=>timer===undefined?start():stop());
+  $("swarm-reset").addEventListener("click",()=>{index=0;stop();refreshSwarm();});
+  seek.addEventListener("input",()=>{index=Number(seek.value);stop();refreshSwarm();});
+  $("swarm-speed").addEventListener("change",()=>{if(timer!==undefined){stop();start();}});
+  $("swarm-2d").addEventListener("click",()=>mode(2));
+  $("swarm-3d").addEventListener("click",()=>mode(3));
+  angle.addEventListener("input",drawSwarm);
+  $("swarm-zoom").addEventListener("change",drawSwarm);
+  new ResizeObserver(drawSwarm).observe(canvas);
+  refreshSwarm();
+}
+setupSwarm();
 </script>
 </body>
 </html>

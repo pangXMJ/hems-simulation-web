@@ -43,7 +43,9 @@ python web/server.py
 
 [開啟或下載展示頁](showcase/index.html)。展示頁已內嵌這次 12 組全天不停電情境和三種電價的模擬結果，下載 HTML 後即可離線開啟。
 
-要更新展示版，從專案根目錄執行 `python -m tools.plot_pso_schedules --output showcase/index.html`。
+粒子動畫示範夏月、平日、晴天的兩段式電價排程。2D 使用主成分投影，3D 加上實際目標函數值。
+
+要更新展示版，從專案根目錄執行 `python -m tools.plot_pso_schedules --include-swarm --output showcase/index.html`。
 
 ## 網站以外的常用指令
 
@@ -60,3 +62,5 @@ python -m unittest discover -s tests
 ```
 
 省略 PSO 的情境與電價選項時，會批次執行 12 組情境和三種電價。省略停電起訖時，會模擬全天不停電。
+
+每次 PSO 預設會抽取新的隨機種子，並在終端和收斂紀錄 CSV 的 `seed` 欄位記下實際值。用相同輸入與參數加上 `--seed <數值>` 即可重跑。要保留同一情境的多次紀錄，可以用 `--output-dir` 分開存放。

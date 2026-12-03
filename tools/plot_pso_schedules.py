@@ -81,11 +81,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--include-swarm", action="store_true", help="記錄範例情境並加入粒子群動畫")
     args = parser.parse_args()
     data = read_schedules(args.input_dir)
     payload = json.dumps(data, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     page = TEMPLATE.read_text(encoding="utf-8-sig").replace("__SCHEDULE_DATA__", payload)
+    trace = None
+    if args.include_swarm:
+        from tools.swarm_trace import build_showcase_trace
+
+        trace = build_showcase_trace(args.input_dir)
+    page = page.replace("__SWARM_DATA__", json.dumps(trace, allow_nan=False))
     args.output.write_text(page, encoding="utf-8")
     print(f"已繪製 {len(data)} 組情境：{args.output}")
 
