@@ -17,24 +17,24 @@ DUMP_LOAD_MAX_KW_DEFAULT = 2.0 #假負載（洩載電阻）的最大吸收功率
 BESS_CAPACITY_KWH = 20.0   # 同 config.BESS_CAPACITY_KWH
 BESS_ETA = 0.95            # 同 config 的充放電效率
 STEP_HOURS = 0.25          # 15 分鐘一步
-AUTO_SOC_MIN = 20.0        # 同 config.SOC_MIN（百分比）
-AUTO_SOC_MAX = 90.0        # 同 config.SOC_MAX（百分比）
+AUTO_SOC_MIN = 20.0        # 同 config.SOC_MIN（百分比）併網 AUTO 模式的 SOC 下限
+AUTO_SOC_MAX = 90.0        # 同 config.SOC_MAX（百分比）併網 AUTO 模式的 SOC 上限
 
 #函數宣告
 #Type Hints 型態提示 的寫法
 def decide_battery_action(
     is_island_mode: bool,          # 類型：布林值（True 或 False）
     operation_mode: str,           # "AUTO" 或 "PSO"（併網時才有意義，孤島時忽略這個參數）
-    net_kw: float,                 # net_kw = pv_kw - load_kw
+    net_kw: float,                 # net_kw = pv_kw - load_kw ，淨功率 = pv_kw − load_kw。正值代表 PV 有剩，負值代表 PV 不夠
     soc: float,                    # 決策當下的電池 SOC（百分比，0~100）
     current_pso_kw: float,         # 這一步的 PSO 排程功率（正值=放電，負值=充電）
     load_kw: float = 0.0,          # 這一步的負載功率，孤島模式 PV 降載計算需要用到
-    battery_kwrated: float = BATTERY_KWRATED_DEFAULT,
-    dump_load_max_kw: float = DUMP_LOAD_MAX_KW_DEFAULT,
-    time_str: str = "",
+    battery_kwrated: float = BATTERY_KWRATED_DEFAULT,#BATTERY_KWRATED_DEFAULT=5,電池額定充放電功率上限（kW），是 battery_kwrated 的預設值
+    dump_load_max_kw: float = DUMP_LOAD_MAX_KW_DEFAULT,#DUMP_LOAD_MAX_KW_DEFAULT=2.0假負載（洩載電阻）最多能吸收的功率（kW），是 dump_load_max_kw 的預設值
+    time_str: str = "", #時間字串（例如 "14:15"），只用在訊息裡
 ):#剩下全部都是decide_battery_action的內容
     """
-    回傳一個 dict，描述電池/假負載/PV 應該被設定成什麼狀態：
+    回傳一個 dic字典t，描述電池/假負載/PV 應該被設定成什麼狀態：
     {
         "battery_state": "CHARGING" / "DISCHARGING" / "IDLING",
         "battery_command_kw": float | None,   # 目前已不再使用，保留欄位供未來需要絕對kW時使用
@@ -60,7 +60,7 @@ def decide_battery_action(
         if net_kw > 0.05: #net_kw 在basecontrol的232行有算
             # 太陽能發電過剩 如果電池當前的電量（SOC）小於 99.9%，則「可充電空間」就等於電池的額定最大功率（battery_kwrated）；否則，可充電空間為 0.0
             available_charge_space = battery_kwrated if soc < 99.9 else 0.0 
-            charge_need = abs(net_kw)#取絕對值（abs）將淨功率（net_kw）取絕對值（abs），當作 系統的充電量
+            charge_need = abs(net_kw)# charge_need過剩電力 = |net_kw|，也就是需要被吸收掉的量 取絕對值（abs）將淨功率（net_kw）取絕對值（abs），當作 系統的充電量
 
             # --- 電池最大化吸收 ---
             actual_charge_kw = min(charge_need, available_charge_space) #判斷當前是  電池需要充電的值比較大 還是  available_charge_space = battery_kwrated=battery_kwrated: float = BATTERY_KWRATED_DEFAULT=5
@@ -70,7 +70,7 @@ def decide_battery_action(
             else:
                 result["battery_state"] = "IDLING"
 
-            remaining_excess = charge_need - actual_charge_kw #charge_need是淨功率 太陽能過剩多少電（需要被吸收掉的量）56行，actual_charge_kw = 電池實際吸收了多少
+            remaining_excess = charge_need - actual_charge_kw #remaining_excess=還有多少多出來的電，charge_need是淨功率 太陽能過剩多少電（需要被吸收掉的量）56行，actual_charge_kw = 電池實際吸收了多少
 
             # --- 洩載電阻（假負載）吸收 ---
             actual_dump_kw = min(remaining_excess, dump_load_max_kw)#min(a, b) 取兩個數值中較小的那個
@@ -115,12 +115,12 @@ def decide_battery_action(
                 result["battery_state"] = "IDLING"
                 result["logs"].append(f" [{time_str}] 電池耗盡！無法支撐負載，微電網崩潰。")
             else:
-                actual_deficit = abs(net_kw)#電池還有電決定要放多少電
+                actual_deficit = abs(net_kw)#電池還有電決定要放多少電 actual_deficit真實缺電量 = |net_kw|
                 
                 if operation_mode == "PSO" and current_pso_kw > 0:
-                    discharge_need = max(current_pso_kw, actual_deficit)
+                    discharge_need = max(current_pso_kw, actual_deficit) #需要放電的量。PSO 模式取 max(排程, 缺口)，至少滿足排程，缺口更大時以缺口為準；AUTO 模式直接等於缺口
                     result["logs"].append(
-                        f" [{time_str}] 孤島+PSO：依排程放電 {round(current_pso_kw,1)}kW（真實缺口 {round(actual_deficit,1)}kW）"
+                        f" [{time_str}] 孤島+PSO：依排程放電 {round(current_pso_kw,1)}kW（真實缺口 {round(actual_deficit,1)}kW）" #current_pso_kw=這一步 PSO 排程要求的電池功率。正值是放電，負值是充電
             )
             #為什麼取較大值而不是直接用排程值？
             #因為孤島模式下，供電穩定是第一優先——如果實際缺口比排程要求的還大（例如排程只安排放2kW，但這一刻負載突然暴增缺口變成3kW），系統仍必須多放電來補足，
@@ -136,7 +136,7 @@ def decide_battery_action(
                         f" [{time_str}] 過載！缺口 ({round(discharge_need,1)}kW) 超過極限 ({battery_kwrated}kW)"
                     ) #如果「需要的放電量」大於「電池能給的上限」，代表這一步電池扛不住，會有電力缺口沒被補上（負載端電壓/頻率可能會不穩）。這裡只是記錄警告 log，程式不會中斷或報錯
                 result["battery_state"] = "DISCHARGING"#正式把這一步的決策寫進 result：電池狀態設為「放電中」，並且算出對應的 %Discharge 指令值，供呼叫端（server.py/hems_basecontrol.py）拿去組 OpenDSS 指令字串執行。
-                result["battery_command_pct"] = round((actual_discharge_kw / battery_kwrated) * 100.0, 2)  # 🆕 同樣改用百分比
+                result["battery_command_pct"] = round((actual_discharge_kw / battery_kwrated) * 100.0, 2)  #  同樣改用百分比
         else:#net_kw 落在平衡區間（|net_kw| ≤ 0.05）既不過剩也不短缺 當 PV 發電跟負載用電幾乎打平（差距在 ±0.05kW 以內），系統不需要做任何動作：電池不充不放（IDLING）、假負載不啟動、PV不受限制。這是「供需平衡」的穩態情況。
             result["battery_state"] = "IDLING"
             result["dump_load_kw"] = 0.0
@@ -157,21 +157,22 @@ def decide_battery_action(
         result["pv_pmpp"] = None
 
         if net_kw > 0.05:
-            # 這一步最多還能充多少，才不會超過 90%
-            headroom_kwh = max(AUTO_SOC_MAX - soc, 0.0) / 100.0 * BESS_CAPACITY_KWH
-            max_charge_kw = headroom_kwh / (BESS_ETA * STEP_HOURS)
+            # headroom_kwh=這一步最多還能充多少，才不會超過 90%
+            headroom_kwh = max(AUTO_SOC_MAX - soc, 0.0) / 100.0 * BESS_CAPACITY_KWH #電池總容量（kWh），要和 config.py 保持一致
+            max_charge_kw = headroom_kwh / (BESS_ETA * STEP_HOURS) #BESS_ETA充放電效率（單向）這 15 分鐘最多能充多少 kW 才不會超過 90% = headroom ÷ (效率 × 0.25h)
             charge_kw = min(net_kw, battery_kwrated, max_charge_kw)
             if charge_kw < 0.05:
                 result["battery_state"] = "IDLING"
             else:
+
                 result["battery_state"] = "CHARGING"
                 result["battery_command_pct"] = round((charge_kw / battery_kwrated) * 100, 2)
 
         elif net_kw < -0.05:
             # 這一步最多還能放多少，才不會低於 20%
             available_kwh = max(soc - AUTO_SOC_MIN, 0.0) / 100.0 * BESS_CAPACITY_KWH
-            max_discharge_kw = available_kwh * BESS_ETA / STEP_HOURS
-            discharge_kw = min(abs(net_kw), battery_kwrated, max_discharge_kw)
+            max_discharge_kw = available_kwh * BESS_ETA / STEP_HOURS # 這 15 分鐘最多能放多少 kW 才不會低於 20% = available × 效率 ÷ 0.25h 每一步的時間長度（小時），也就是 15 分鐘
+            discharge_kw = min(abs(net_kw), battery_kwrated, max_discharge_kw) #實際放電量 = min(缺電量, 額定功率, max_discharge_kw)
             if discharge_kw < 0.05:
                 result["battery_state"] = "IDLING"
             else:
@@ -189,7 +190,9 @@ def decide_battery_action(
         result["dump_load_kw"] = 0.0
         result["pv_pmpp"] =  None
 
-        if current_pso_kw > 0.05:
+        #current_pso_kw=這一步 PSO 排程要求的電池功率。正值是放電，負值是充電
+
+        if current_pso_kw > 0.05: 
             if soc <= 20.0:
                 result["battery_state"] = "IDLING"
             else:

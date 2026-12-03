@@ -10,7 +10,7 @@ scenario_switch.py
        a. 針對「PSO 優化過」的排程驗證有沒有過載
        b.  針對「同一份負載資料、不套用 PSO」的 baseline 版本也跑一次，
           算出對比用的「未優化總電價」
-  4. 若 PSO 版本過載，重試最多 3 次（⚠️ 目前是「暫代版」，見下方說明）
+  4. 若 PSO 版本過載，重試最多 3 次（ 目前是「暫代版」，見下方說明）
   5. 驗證過關後，重置即時引擎（server.py 裡常駐的 OpenDSS），讓 01~06 頁面之後讀到新設定
   6. 回傳 PSO 總電價、baseline 總電價、省下金額給前端主頁顯示對比
 
@@ -274,7 +274,7 @@ def run_pso_for_scenario(pricing: str, season: str, day_type: str, weather: str,
     config, pso = _patch_config_and_reload_pso()
 
     if bess_max_kw_override is not None:
-        # ⚠️ 過載重試時的暫代降級：直接調低電池最大功率上限，逼 PSO 算出更保守的排程
+        #  過載重試時的暫代降級：直接調低電池最大功率上限，逼 PSO 算出更保守的排程
         config.P_BESS_MAX_KW = bess_max_kw_override
         importlib.reload(pso)
 
@@ -408,7 +408,7 @@ def run_offline_validation(mode: str, pricing: str, weather: str,
 # ==========================================
 #  電費計算：拿離線驗證跑出來的累積 kWh，套用 PSO 已經有的電價表
 # ==========================================
-METER_COLUMN = "總電錶T_當前累積功率(kWh)"  # ⚠️ 請對照你實際 df_history 的欄位名稱，若不同要改這裡
+METER_COLUMN = "總電錶T_當前累積功率(kWh)"  #  請對照你實際 df_history 的欄位名稱，若不同要改這裡
 
 
 def compute_total_cost(df_history: pd.DataFrame, pricing: str, season: str, day_type: str, monthly_cumulative_kwh: float = 0.0) -> float:
@@ -640,7 +640,7 @@ def switch_scenario(config_json: dict, server_module):#兩個參數config_json�
                 "warning_preview": df_warning.head(10).to_dict(orient="records"),
             }
 
-        # ⚠️ 暫代的「修正」：每次重試把電池最大功率打八折，不是真正讀懂警告內容去修正
+        #  暫代的「修正」：每次重試把電池最大功率打八折，不是真正讀懂警告內容去修正
         current_max = bess_override or 5.0
         bess_override = round(current_max * 0.8, 2)
 

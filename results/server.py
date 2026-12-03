@@ -617,7 +617,7 @@ app.mount("/", StaticFiles(directory=SERVER_DIR, html=True), name="static")
 
 #只有當這個 .py 檔案是被直接執行時，才跑底下的程式碼
 if __name__ == "__main__":
-    print("🚀 FastAPI 伺服器啟動中...")
-    print("👉 測試 API 端點: http://127.0.0.1:8000/api/grid_status")
-    print("👉 觀看儀表板: http://127.0.0.1:8000/hems_index.html")
+    print(" FastAPI 伺服器啟動中...")
+    print(" 測試 API 端點: http://127.0.0.1:8000/api/grid_status")
+    print(" 觀看儀表板: http://127.0.0.1:8000/hems_index.html")
     uvicorn.run("server:app", host="127.0.0.1", port=8000, reload=True)#在

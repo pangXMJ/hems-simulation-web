@@ -445,7 +445,7 @@ def build_circuit(pv_csv_filename="pv_curve_15min.csv"):
 
     for cmd in commands:
         if cmd.strip().startswith("New Storage.Battery_Sys"):
-            print(f"🔍 [除錯] 目前實際使用的電池指令是: {cmd}")
+            print(f" [除錯] 目前實際使用的電池指令是: {cmd}")
             break
 
     return commands
