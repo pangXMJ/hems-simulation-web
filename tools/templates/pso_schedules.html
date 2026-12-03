@@ -46,6 +46,12 @@ details{margin-top:18px}summary{width:fit-content;cursor:pointer;font-weight:700
 .swarm-key>[hidden]{display:none}.swarm-key>span{display:inline-flex;align-items:center;gap:6px}
 .particle-dot,.best-dot{width:11px;height:11px;display:inline-block;background:#2a6b9d;border-radius:50%}
 .best-dot{background:#b35020;border-radius:0;rotate:45deg}
+
+.seed-panel .field{flex:1 1 210px}.seed-controls{display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin-top:14px}
+.seed-controls button{min-height:44px;border:1px solid #9db2a5;border-radius:8px;background:#fff;padding:8px 12px;cursor:pointer}
+.seed-controls button:disabled{opacity:.5;cursor:default}#seed-copy:not(:disabled){background:#275740;border-color:#275740;color:#fff}
+#seed-input,#seed-commands{min-width:0;width:100%;border:1px solid #9db2a5;border-radius:8px;padding:9px 12px;color:var(--ink);background:#fff;font:inherit}
+#seed-commands{font-family:ui-monospace,monospace;background:#eef5ed;min-height:68px;resize:vertical}.seed-panel>.field{margin-top:12px}
 </style>
 </head>
 <body>
@@ -143,6 +149,19 @@ details{margin-top:18px}summary{width:fit-content;cursor:pointer;font-weight:700
 <input id="swarm-seek" type="range" min="0" step="1" aria-label="選擇粒子群迭代畫面">
 <p id="swarm-score"></p>
 <p class="caption">每顆粒子是一份 96 個時段的電池功率排程。平面使用主成分分析將實際排程投影到兩個軸，3D 高度為目標函數值（越低越好）。每個畫面對應一代，從初始化播放到最終一代。放大模式會隨當代分布調整座標，若要比較各代的實際收斂幅度，請切到固定視野。</p>
+</section>
+<section class="panel seed-panel" aria-labelledby="seed-title">
+<h2 id="seed-title">PSO 模擬控制面板</h2>
+<p class="caption">準備重跑指令。請在專案根目錄的終端機執行，再重新開啟展示頁查看結果。</p>
+<div class="seed-controls">
+<label class="field" for="seed-input">隨機種子<input id="seed-input" type="text" inputmode="numeric" pattern="[0-9]+" autocomplete="off" required aria-describedby="seed-status"></label>
+<button type="button" id="seed-random">隨機產生</button>
+</div>
+<label class="field" for="seed-commands">終端機指令<textarea id="seed-commands" rows="2" readonly spellcheck="false" wrap="off"></textarea></label>
+<div class="seed-controls">
+<button type="button" id="seed-copy">複製模擬與繪圖指令</button>
+<p class="caption" id="seed-status" role="status"></p>
+</div>
 </section>
 </main>
 <script id="schedule-data" type="application/json">__SCHEDULE_DATA__</script>
@@ -481,6 +500,45 @@ function setupSwarm() {
   refreshSwarm();
 }
 setupSwarm();
+
+function setupSeedPanel() {
+  const input=$("seed-input"), commands=$("seed-commands"), status=$("seed-status"), copy=$("seed-copy");
+  const trace=JSON.parse($("swarm-data").textContent);
+  const current=trace?.seed;
+  input.value=current ?? "";
+  function renderSeedCommands() {
+    const typed=input.value.trim();
+    const valid=/^\d{1,10}$/.test(typed) && Number(typed)<=4294967295;
+    input.setAttribute("aria-invalid",String(!valid));
+    copy.disabled=!valid;
+    commands.value=valid ? [
+      "python -m pso.main --seed " + Number(typed),
+      "python -m tools.plot_pso_schedules --include-swarm --output showcase/index.html"
+    ].join("\n") : "";
+    status.textContent=valid
+      ? (current === undefined ? "這一版沒有粒子回放紀錄。" : "頁面目前的回放種子是 " + current + "。")
+      : "請輸入 0 到 4294967295 的整數。";
+  }
+  input.addEventListener("input",renderSeedCommands);
+  $("seed-random").addEventListener("click",()=>{
+    input.value=crypto.getRandomValues(new Uint32Array(1))[0];
+    renderSeedCommands();
+  });
+  copy.addEventListener("click",async()=>{
+    try {
+      await navigator.clipboard.writeText(commands.value);
+    } catch {
+      commands.select();
+      if (!document.execCommand("copy")) {
+        status.textContent="已選取指令，請按 Ctrl+C 或使用瀏覽器的複製功能。";
+        return;
+      }
+    }
+    status.textContent="已複製兩行指令。";
+  });
+  renderSeedCommands();
+}
+setupSeedPanel();
 </script>
 </body>
 </html>
